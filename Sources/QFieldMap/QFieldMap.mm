@@ -319,7 +319,10 @@ static void resultSetCallback(RESULTSET_ID resultSetId) {
 
 - (void)registerCanvasExtentChangedCallback:(int)canvasId completion:(void (^)(int canvasId, NSString *stateJson))completion {
 	_canvasExtentChangedCompletion = [completion copy];
-	qfe::registerCanvasExtentChangedCallback(canvasId, canvasExtentChangedCallback);
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		qfe::registerCanvasExtentChangedCallback(canvasId, canvasExtentChangedCallback);
+	});
 }
 
 static void (^_canvasExtentChangedCompletion)(int canvasId, NSString *stateJson);
@@ -334,7 +337,10 @@ static void canvasExtentChangedCallback(int canvasId, const char* stateJson) {
 
 - (void)registerCanvasRenderingChangedCallback:(int)canvasId completion:(void (^)(int canvasId, bool isRendering))completion {
 	_canvasRenderingChangedCompletion = [completion copy];
-	qfe::registerCanvasRenderingChangedCallback(canvasId, canvasRenderingChangedCallback);
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		qfe::registerCanvasRenderingChangedCallback(canvasId, canvasRenderingChangedCallback);
+	});
 }
 
 static void (^_canvasRenderingChangedCompletion)(int canvasId, bool isRendering);
@@ -348,7 +354,10 @@ static void canvasRenderingChangedCallback(int canvasId, bool isRendering) {
 
 - (void)registerRuntimeBusyChangedCallback:(void (^)(bool busy))completion {
 	_runtimeBusyChangedCompletion = [completion copy];
-	qfe::registerRuntimeBusyChangedCallback(runtimeBusyChangedCallback);
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		qfe::registerRuntimeBusyChangedCallback(runtimeBusyChangedCallback);
+	});
 }
 
 static void (^_runtimeBusyChangedCompletion)(bool busy);
