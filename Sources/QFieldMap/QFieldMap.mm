@@ -15,8 +15,7 @@
 @implementation QFieldMap : NSObject
 
 - (bool)runQField {
-    NSString *executablePath = NSBundle.mainBundle.executablePath;
-    char *argv[] = {(char *)[executablePath fileSystemRepresentation]};
+	static char *argv[] = {strdup(NSBundle.mainBundle.executablePath.fileSystemRepresentation), nullptr};
     return qfe::run(1, argv) == 0;
 }
 
