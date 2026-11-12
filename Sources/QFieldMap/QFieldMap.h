@@ -31,6 +31,8 @@ typedef int CANVAS_ID;
 typedef int RESULTSET_ID;
 
 
+// MARK: - ============ Initialization & Runtime ============
+
 /**
  * @brief Initializes the QFieldEmbedded system on iOS (must be called from main thread).
  *
@@ -38,23 +40,39 @@ typedef int RESULTSET_ID;
  * the QFieldEmbedded environment. It configures the QGIS backend for iOS and
  * must be called from the main UI thread before any other API functions.
  *
- * @param debug If true, enables debug mode for detailed logging and troubleshooting
- * @return 0 on successful initialization, non-zero error code on failure
+ * @return true on successful initialization
  */
 - (bool) bootQField;
 
 
 /**
- * @brief Initializes the QFieldEmbedded system on iOS (must be called from main thread).
+ * @brief Starts the QGIS application backend. Call after a successful bootQField.
  *
- * This function performs the necessary startup routines required to initialize
- * the QFieldEmbedded environment. It configures the QGIS backend for iOS and
- * must be called from the main UI thread before any other API functions.
- *
- * @param debug If true, enables debug mode for detailed logging and troubleshooting
- * @return 0 on successful initialization, non-zero error code on failure
+ * @return true on success
  */
 - (bool) runQField;
+
+
+/**
+ * @brief Whether runQField has started the Qt runtime.
+ */
+- (bool) isRunning;
+
+
+/**
+ * @brief Frees the project and the caches, keeping the runtime and the canvases alive.
+ *
+ * Resets the script engine, closes all result sets, removes all layers, and releases the
+ * caches that can be rebuilt. Canvases go blank; loadProject fills them again. Destroy
+ * them first with destroyWidget to reclaim the most memory.
+ *
+ * The runtime itself lives as long as the process: Qt and QGIS cannot be restarted in-process.
+ *
+ * Call from the main thread, outside of any callback of this API.
+ *
+ * @return 0 on success, -2 if the runtime is not running
+ */
+- (int) stop;
 
 
 /**
@@ -63,47 +81,38 @@ typedef int RESULTSET_ID;
  * This function creates a new interactive map canvas and embeds it within the
  * provided UIView container. The canvas will handle map rendering, user interactions,
  * and layer management. Call this after successful `boot()` and `run()` execution.
+ * Use getWidgetCanvasId afterwards to get the ID of the new canvas.
  *
- * @param nativeContainer Pointer to the UIView that will contain the map canvas
- * @return 0 on success, non-zero error code on failure
+ * @param view The UIView that will contain the map canvas
+ * @return true on success
  */
 - (bool) widget:(UIView *)view;
 
 
 /**
- * @brief Loads a QGIS project file into the map canvas.
+ * @brief Gets the canvas ID of the map canvas embedded in a UIView container.
  *
- * This function loads a QGIS project (.qgs or .qgz) file and displays it
- * in all active map canvases. The project path can be relative to the app
- * bundle or absolute.
+ * Use it after widget: to address that canvas, for example with destroyWidget.
  *
- * @param projectPath Path to the QGIS project file to load
- * @param zoomToProject Whether to zoom the canvas to fit the project extent
- * @param absolutePath Whether the projectPath is absolute (true) or relative to app bundle (false)
- * @return true on success, non-zero error code on failure
+ * @param view The UIView passed to widget:
+ * @return The canvas ID (the newest if the container holds several), or -1 if it holds none
  */
-- (bool) loadProject:(NSString *)path zoomToProject:(bool)zoom absolutePath:(bool)absolute;
+- (CANVAS_ID) getWidgetCanvasId:(UIView *)view;
 
 
 /**
- * @brief Reloads the currently loaded project from disk (re-reads the .qgs/.qgz file).
+ * @brief Destroys a map canvas and removes its view from the container.
  *
- * Use when the project file or its source files changed structurally. Heavier
- * than reloadAllLayers().
+ * The canvas ID becomes invalid immediately, and the callbacks registered for it are dropped.
+ * Its memory is freed on the next run loop turn. The container stays usable: call widget:
+ * to embed a new canvas. The project is not affected, call stop to free it as well.
  *
- * @param zoomToProject Whether to re-zoom to the project extent (false preserves the current view)
- * @return 0 on success, non-zero error code on failure (e.g. no project loaded)
+ * Call from the main thread.
+ *
+ * @param canvasId The canvas to destroy (not allCanvases)
+ * @return 0 on success, -2 if the canvas is unknown, -1 on failure
  */
-int reloadProject(bool zoomToProject);
-
-/**
- * @brief Reloads every layer's data provider project-wide (QgsProject::reloadAllLayers()).
- *
- * Use when a source file's data changed. Lighter than reloadProject() and preserves the view.
- *
- * @return 0 on success, non-zero error code on failure (e.g. no project loaded)
- */
-int reloadAllLayers();
+- (int) destroyWidget:(CANVAS_ID)canvasId;
 
 
 /**
@@ -114,6 +123,72 @@ int reloadAllLayers();
 - (CANVAS_ID)allCanvases;
 
 
+// MARK: - ============ Project Loading ============
+
+/**
+ * @brief Loads a QGIS project file into the map canvas.
+ *
+ * This function loads a QGIS project (.qgs or .qgz) file and displays it
+ * in all active map canvases. The project path can be relative to the app
+ * bundle or absolute.
+ *
+ * @param path Path to the QGIS project file to load
+ * @param zoom Whether to zoom the canvas to fit the project extent
+ * @param absolute Whether the path is absolute (true) or relative to app bundle (false)
+ * @return true on success
+ */
+- (bool) loadProject:(NSString *)path zoomToProject:(bool)zoom absolutePath:(bool)absolute;
+
+
+/**
+ * @brief Reloads the currently loaded project from disk (re-reads the .qgs/.qgz file).
+ *
+ * Use when the project file or its source files changed structurally. Heavier
+ * than reloadAllLayers.
+ *
+ * @param zoomToProject Whether to re-zoom to the project extent (false preserves the current view)
+ * @return 0 on success, non-zero error code on failure (e.g. no project loaded)
+ */
+- (int) reloadProject:(bool)zoomToProject;
+
+
+/**
+ * @brief Reloads every layer's data provider project-wide (QgsProject::reloadAllLayers()).
+ *
+ * Use when a source file's data changed. Lighter than reloadProject and preserves the view.
+ *
+ * @return 0 on success, non-zero error code on failure (e.g. no project loaded)
+ */
+- (int) reloadAllLayers;
+
+
+/**
+ * @brief Replaces the current project with a new blank project (QgsProject::clear()).
+ *
+ * Closes all result sets and removes all layers. Canvases go blank but keep their
+ * extent: after adding layers, call zoomCanvasToVisibleExtent to frame them.
+ * Unsaved changes are lost.
+ *
+ * @return 0 on success, non-zero error code on failure
+ */
+- (int) newProject;
+
+
+/**
+ * @brief Saves the current project to a new file, which becomes the project's file.
+ *
+ * An existing file is overwritten. The directory must exist. The extension selects
+ * the format: .qgz for a zipped project, anything else for plain XML (use .qgs).
+ * On failure the project keeps its previous file.
+ *
+ * @param path Path of the project file to write
+ * @param absolute Whether the path is absolute (true) or relative to app bundle (false).
+ *                 The bundle is read-only on a device, so use an absolute path, e.g. in Documents.
+ * @return 0 on success, non-zero error code on failure
+ */
+- (int) saveProjectAs:(NSString *)path absolutePath:(bool)absolute;
+
+
 // MARK: - ============ Result Set API (Cursor Pattern) ============
 
 /**
@@ -121,7 +196,7 @@ int reloadAllLayers();
  *
  * Useful for debugging and cleanup operations.
  *
- * @return JSON array of result set IDs: "[2001, 2002, ...]"
+ * @return JSON object {"type": "ActiveResultSets", "resultSets": [2001, 2002, ...]}
  */
 - (NSString *)getActiveResultSets;
 
@@ -140,8 +215,9 @@ int reloadAllLayers();
 /**
  * @brief Gets metadata about a result set as JSON.
  *
- * Returns: {"id": int, "type": "sql"|"identify", "featureCount": int,
- *           "fields": [...], "geometryType": string, "crs": string}
+ * Returns: {"id": int, "type": "Sql"|"Identify", "featureCount": int, "sourceQuery": string, ...}.
+ * SQL result sets carry "fields", "geometryType" and "crs" at the top level,
+ * identify result sets carry them per layer in "layers".
  *
  * @param resultSetId The result set handle
  * @return JSON string with metadata, or empty string if not found
@@ -166,7 +242,7 @@ int reloadAllLayers();
  * @param resultSetId The result set handle
  * @param offset Starting position (0-based)
  * @param limit Maximum features to return (-1 for all remaining)
- * @return JSON string with features, or empty string on error
+ * @return GeoJSON FeatureCollection with offset/limit/total/returned, or empty string on error
  */
 - (NSString *) fetchResultSetBatch:(RESULTSET_ID)resultSetId offset:(long)offset limit:(long)limit;
 
@@ -181,7 +257,7 @@ int reloadAllLayers();
  * contained layers to the root of the current project's layer tree.
  *
  * @param layerPath Path to the layer definition file to add
- * @param absolutePath Whether the layerPath is absolute (true) or relative to app bundle (false)
+ * @param absolute Whether the layerPath is absolute (true) or relative to app bundle (false)
  * @return 0 on success, non-zero error code on failure
  */
 - (int) addLayerRoot:(NSString *)layerPath absolutePath:(bool)absolute;
@@ -196,10 +272,35 @@ int reloadAllLayers();
  *
  * @param layerPath Path to the layer definition file to add
  * @param expression Group path expression (e.g., "Group1|SubGroup")
- * @param absolutePath Whether the layerPath is absolute (true) or relative to app bundle (false)
+ * @param absolute Whether the layerPath is absolute (true) or relative to app bundle (false)
  * @return 0 on success, non-zero error code on failure
  */
 - (int) addLayerGroup:(NSString *)layerPath expression:(NSString *)expression absolutePath:(bool)absolute;
+
+
+/**
+ * @brief Adds a layer definition given as .qlr XML text to the root of the layer tree.
+ *
+ * Same as addLayerRoot, but the definition is passed as a string instead of a file.
+ *
+ * @param qlrXml Contents of a QGIS layer definition (.qlr) file
+ * @param basePath Directory relative data sources are resolved against; nil or empty for the project's directory
+ * @return 0 on success, non-zero error code on failure
+ */
+- (int) addLayerRootFromXml:(NSString *)qlrXml basePath:(nullable NSString *)basePath;
+
+
+/**
+ * @brief Adds a layer definition given as .qlr XML text to a specific group in the layer tree.
+ *
+ * Same as addLayerGroup, but the definition is passed as a string instead of a file.
+ *
+ * @param qlrXml Contents of a QGIS layer definition (.qlr) file
+ * @param expression Group path expression (e.g., "Group1|SubGroup")
+ * @param basePath Directory relative data sources are resolved against; nil or empty for the project's directory
+ * @return 0 on success, non-zero error code on failure
+ */
+- (int) addLayerGroupFromXml:(NSString *)qlrXml expression:(NSString *)expression basePath:(nullable NSString *)basePath;
 
 
 /**
@@ -209,7 +310,7 @@ int reloadAllLayers();
  * be used with other layer functions like toggleLayerVisibility, setLayerVisibility, etc.
  *
  * @param expression Layer expression (e.g., "layerName" or "Group1|SubGroup|layerName")
- * @return The layer ID as a C string, or empty string if layer not found
+ * @return The layer ID, or empty string if layer not found
  */
 - (NSString *) getLayerId:(NSString *)expression;
 
@@ -217,10 +318,8 @@ int reloadAllLayers();
 /**
  * @brief Gets the layer tree structure as a JSON string.
  *
- * This function returns the complete layer tree structure including groups and layers
- * with their IDs, names, types, and hierarchical relationships. The returned JSON
- * contains an array of objects where each object represents either a layer or group.
- * Groups contain a 'children' array with their nested items.
+ * Returns {"type": "LayerTree", "root": [...]}. Each node is a layer
+ * (id, name, visible, layerType, layerValid, virtual) or a group (name, visible, children).
  *
  * @return JSON string representing the layer tree structure
  */
@@ -281,6 +380,9 @@ int reloadAllLayers();
 - (bool) toggleGroupVisibility:(NSString *)expression;
 
 
+
+// MARK: - ============ Canvas State ============
+
 /**
  * @brief Gets the current map scale of a specific canvas.
  *
@@ -292,6 +394,31 @@ int reloadAllLayers();
  */
 - (double) getCanvasScale:(int)canvasId;
 
+
+/**
+ * @brief Gets the center point of a specific canvas as JSON.
+ *
+ * Format: {"type": "CanvasCenter", "x": <double>, "y": <double>, "crs": "<auth_id>"}
+ *
+ * @param canvasId The ID of the canvas to query
+ * @return JSON string with center point information, or empty string if canvas not found
+ */
+- (NSString *) getCanvasCenter:(int)canvasId;
+
+
+/**
+ * @brief Gets the current extent of a specific canvas as JSON.
+ *
+ * Format: {"type": "CanvasExtent", "xMin": <double>, "yMin": <double>, "xMax": <double>, "yMax": <double>, "crs": "<auth_id>"}
+ *
+ * @param canvasId The ID of the canvas to query
+ * @return JSON string with extent information, or empty string if canvas not found
+ */
+- (NSString *) getCanvasExtent:(int)canvasId;
+
+
+
+// MARK: - ============ Canvas Refresh ============
 
 /**
  * @brief Redraws a canvas using the cached layer data.
@@ -308,31 +435,7 @@ int reloadAllLayers();
  *
  * @param canvasId The ID of the canvas to refresh, or allCanvases
  */
-- (void) refreshCanvasallLayers:(CANVAS_ID)canvasId;
-
-
-/**
- * @brief Gets the center point of a specific canvas as JSON.
- *
- * Returns a JSON string containing the center coordinates and CRS of the canvas.
- * Format: {"x": <double>, "y": <double>, "crs": "<auth_id>"}
- *
- * @param canvasId The ID of the canvas to query
- * @return JSON string with center point information, or empty JSON object if canvas not found
- */
-- (NSString *) getCanvasCenter:(int)canvasId;
-
-
-/**
- * @brief Gets the current extent of a specific canvas as JSON.
- *
- * Returns a JSON string containing the bounding box and CRS of the canvas.
- * Format: {"xMin": <double>, "yMin": <double>, "xMax": <double>, "yMax": <double>, "crs": "<auth_id>"}
- *
- * @param canvasId The ID of the canvas to query
- * @return JSON string with extent information, or empty JSON object if canvas not found
- */
-- (NSString *) getCanvasExtent:(int)canvasId;
+- (void) refreshCanvasAllLayers:(CANVAS_ID)canvasId;
 
 
 
@@ -410,12 +513,12 @@ int reloadAllLayers();
  * Coordinates should be in the project's coordinate reference system.
  *
  * @param canvasId The ID of the canvas to zoom, or ALL_CANVASES to zoom all canvases
- * @param xMin The minimum X coordinate (in project CRS)
- * @param yMin The minimum Y coordinate (in project CRS)
- * @param xMax The maximum X coordinate (in project CRS)
- * @param yMax The maximum Y coordinate (in project CRS)
+ * @param minX The minimum X coordinate (in project CRS)
+ * @param minY The minimum Y coordinate (in project CRS)
+ * @param maxX The maximum X coordinate (in project CRS)
+ * @param maxY The maximum Y coordinate (in project CRS)
  */
-- (void *)zoomCanvasToRectangle: (int)canvasId xMin:(double)minX yMin:(double)minY xMax:(double)maxX yMax:(double)maxY;
+- (void) zoomCanvasToRectangle:(int)canvasId xMin:(double)minX yMin:(double)minY xMax:(double)maxX yMax:(double)maxY;
 
 
 /**
@@ -427,7 +530,7 @@ int reloadAllLayers();
 
 
 /**
- * @brief Moves a specific map canvas view to the left.
+ * @brief Moves a specific map canvas view downward.
  *
  * @param canvasId The ID of the canvas to move, or ALL_CANVASES to move all canvases
  */
@@ -493,7 +596,7 @@ int reloadAllLayers();
  * For large result sets, consider using registerCanvasIdentificationCallbackResultSet() instead.
  *
  * @param canvasId The ID of the canvas to register the callback for, or ALL_CANVASES for all canvases
- * @param callback Function pointer to be called with JSON feature data
+ * @param completion Called with the identification result as GeoJSON FeatureCollection
  */
 - (void) registerCanvasIdentificationCallbackJSON:(int)canvasId completion:(void (^)(NSString* json)) completion;
 
@@ -506,19 +609,21 @@ int reloadAllLayers();
  * used with fetchResultSetBatch() for paginated access to the identified features.
  *
  * @param canvasId The ID of the canvas to register the callback for, or ALL_CANVASES for all canvases
- * @param callback Function pointer to be called with result set ID
+ * @param completion Called with the result set ID
  */
 - (void) registerCanvasIdentificationCallbackResultSet:(int)canvasId completion:(void (^)(RESULTSET_ID resultSetId))completion;
 
 
 
-// ============ Canvas Listeners ============
+// MARK: - ============ Canvas Listeners ============
+// Only the first registration of each listener reaches the runtime; later calls just replace
+// the completion. Pass allCanvases so canvases created later (e.g. after destroyWidget) are observed too.
 
 /**
  * @brief Registers a callback fired on every map interaction (pan/zoom/move/scale/rotate).
  *
  * @param canvasId The ID of the canvas to observe, or ALL_CANVASES
- * @param callback Function pointer called with (canvasId, CanvasState JSON)
+ * @param completion Called with (canvasId, CanvasState JSON)
  */
 - (void)registerCanvasExtentChangedCallback:(int)canvasId completion:(void (^)(int canvasId, NSString *stateJson))completion;
 
@@ -527,7 +632,7 @@ int reloadAllLayers();
  * @brief Registers a callback fired when a canvas starts or finishes rendering.
  *
  * @param canvasId The ID of the canvas to observe, or ALL_CANVASES
- * @param callback Function pointer called with (canvasId, isRendering)
+ * @param completion Called with (canvasId, isRendering)
  */
 - (void)registerCanvasRenderingChangedCallback:(int)canvasId completion:(void (^)(int canvasId, bool isRendering))completion;
 
@@ -535,13 +640,13 @@ int reloadAllLayers();
 /**
  * @brief Registers a callback fired when the runtime transitions between busy and idle.
  *
- * @param callback Function pointer called with (busy)
+ * @param completion Called with (busy)
  */
 - (void)registerRuntimeBusyChangedCallback:(void (^)(bool busy))completion;
 
 
 
-// ============ Virtual Layer Management ============
+// MARK: - ============ Virtual Layer Management ============
 
 /**
  * @brief Creates a virtual layer from a SQL query and adds it to the project.
@@ -552,8 +657,8 @@ int reloadAllLayers();
  *
  * @param query SQL query defining the virtual layer
  * @param name Display name for the virtual layer
- * @param stylePath Path to a .qml style file (nullptr or empty for no style)
- * @param absolutePath Whether the stylePath is absolute (true) or relative to app bundle (false)
+ * @param stylePath Path to a .qml style file (empty for no style)
+ * @param absolute Whether the stylePath is absolute (true) or relative to app bundle (false)
  * @return Layer ID string on success, empty string on failure
  */
 - (NSString *) addVirtualLayer:(NSString *)query name:(NSString *)name stylePath:(NSString *)stylePath absolute:(bool)absolute;
@@ -586,14 +691,41 @@ int reloadAllLayers();
  *
  * @param layerId The layer ID of the virtual layer to style
  * @param stylePath Path to the .qml style file
- * @param absolutePath Whether the stylePath is absolute (true) or relative to app bundle (false)
+ * @param absolute Whether the stylePath is absolute (true) or relative to app bundle (false)
  * @return 0 on success, non-zero error code on failure
  */
 - (int) setVirtualLayerStyle:(NSString *)layerId stylePath:(NSString *)stylePath absolute:(bool)absolute;
 
 
 
-// ============ Feature Selection ============
+// MARK: - ============ Layer Styling ============
+
+/**
+ * @brief Applies a style given as .qml XML text to any layer.
+ *
+ * @param layerId The layer ID (as returned by getLayerId, getLayerTree or addVirtualLayer)
+ * @param qmlXml Contents of a QGIS style (.qml) file
+ * @return 0 on success, non-zero error code on failure
+ */
+- (int) setLayerStyle:(NSString *)layerId qmlXml:(NSString *)qmlXml;
+
+
+/**
+ * @brief Applies a .qml style file to any layer.
+ *
+ * Unlike setVirtualLayerStyle, this accepts every layer of the project. The given file
+ * is always the one applied, even when the layer's data source stores a default style.
+ *
+ * @param layerId The layer ID (as returned by getLayerId, getLayerTree or addVirtualLayer)
+ * @param stylePath Path to the .qml style file
+ * @param absolute Whether the stylePath is absolute (true) or relative to app bundle (false)
+ * @return 0 on success, non-zero error code on failure
+ */
+- (int) setLayerStyleFile:(NSString *)layerId stylePath:(NSString *)stylePath absolutePath:(bool)absolute;
+
+
+
+// MARK: - ============ Feature Selection ============
 
 /**
  * @brief Selects features in a vector layer by their feature IDs.
@@ -604,7 +736,7 @@ int reloadAllLayers();
  * @param layerId The QGIS layer ID of the target vector layer
  * @param fidsJson JSON array of feature IDs, e.g. "[1,2,3]"
  * @param behavior Selection behavior: 0=Set, 1=Add, 2=Intersect, 3=Remove
- * @return 0 on success, non-zero error code on failure
+ * @return 0 on success, -1 layer not found / not a vector layer, -2 fidsJson is not a JSON array of integers
  */
 - (int) selectFeatures:(NSString *) layerId fidsJson:(NSString *)fidsJson behavior:(int)behavior;
 
@@ -614,9 +746,9 @@ int reloadAllLayers();
  * @param layerId The QGIS layer ID of the target vector layer
  * @param expression QGIS expression (e.g. "status = 'open'")
  * @param behavior Selection behavior: 0=Set, 1=Add, 2=Intersect, 3=Remove
- * @return 0 on success, non-zero error code on failure
+ * @return 0 on success, -1 layer not found / not a vector layer, -2 expression has a parser error
  */
-- (int) selectFeaturesByExpression:(NSString *) layerId fidsJson:(NSString *)fidsJson behavior:(int) behavior;
+- (int) selectFeaturesByExpression:(NSString *) layerId expression:(NSString *)expression behavior:(int) behavior;
 
 /**
  * @brief Selects all features in a vector layer.
@@ -665,6 +797,48 @@ int reloadAllLayers();
  * @param layerId The QGIS layer ID of the target vector layer
  */
 - (void) zoomCanvasToSelection:(int) canvasId layerId:(NSString*) layerId;
+
+
+
+// MARK: - ============ Scripting ============
+
+/**
+ * @brief Runs JavaScript inside the runtime, next to the QGIS project and the map canvases.
+ *
+ * The source is the body of `function(args) { ... }`: use `return` to hand a value back
+ * and `args` to read the parsed argsJson. The script sees `qgisProject`, `iface`, `qfe`,
+ * `console`, the QField utility singletons (`LayerUtils`, ...) and the `Qgis` enums.
+ * Engine state persists between calls until resetScriptEngine or stop.
+ *
+ * Call from the main thread; a long script blocks the UI. Scripts carry host-level trust.
+ *
+ * @param source JavaScript function body
+ * @param argsJson JSON object or array passed as `args`; nil or empty means `{}`
+ * @return ScriptResult JSON envelope, never empty:
+ *         {"type": "ScriptResult", "ok": bool, "value" + "valueType" | "error": ..., "console": [...], "durationMs": number}
+ */
+- (NSString *) runScript:(NSString *)source argsJson:(nullable NSString *)argsJson;
+
+
+/**
+ * @brief Reads a JavaScript file and runs it like runScript. Errors name the file in error.fileName.
+ *
+ * Call from the main thread.
+ *
+ * @param path Path to the script file
+ * @param absolute Whether the path is absolute (true) or relative to the framework resources (false)
+ * @param argsJson JSON object or array passed as `args`; nil or empty means `{}`
+ * @return ScriptResult JSON envelope, never empty. A missing file is an error with phase "host".
+ */
+- (NSString *) runScriptFile:(NSString *)path absolutePath:(bool)absolute argsJson:(nullable NSString *)argsJson;
+
+
+/**
+ * @brief Destroys the script engine and everything scripts defined in it.
+ *
+ * The engine is recreated on the next runScript call.
+ */
+- (void) resetScriptEngine;
 
 
 @end

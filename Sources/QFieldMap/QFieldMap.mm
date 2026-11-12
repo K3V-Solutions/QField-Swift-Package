@@ -9,40 +9,69 @@
 #import <Foundation/Foundation.h>
 #import <QFieldEmbedded/QFieldEmbedded.h>
 #import "QFieldMap.h"
-#import <vector>
-#import <fstream>
+#import <alloca.h>
+
+// NULL or invalid UTF-8 must not reach Swift as nil: every string in the header is nonnull.
+static NSString *toNSString(const char *cString) {
+	NSString *string = cString ? [NSString stringWithUTF8String:cString] : nil;
+	return string ?: @"";
+}
 
 @implementation QFieldMap : NSObject
 
-- (bool)runQField {
-	static char *argv[] = {strdup(NSBundle.mainBundle.executablePath.fileSystemRepresentation), nullptr};
-    return qfe::run(1, argv) == 0;
-}
-
-
-- (bool)loadProject:(nonnull NSString *)path zoomToProject:(bool)zoom absolutePath:(bool)absolute {
-    const char *cpath = [path fileSystemRepresentation];
-	const char *absolutePath = strdup([path UTF8String]);
-
-	return qfe::loadProject(cpath, zoom, absolute) == 0;
-}
-
-
+// MARK: - ============ Initialization & Runtime ============
 
 - (bool)bootQField {
-    return qfe::boot(false) == 0;
+	return qfe::boot(false) == 0;
 }
 
+
+- (bool)runQField {
+	// Qt keeps argv for the lifetime of the process.
+	static char *argv[] = {strdup(NSBundle.mainBundle.executablePath.fileSystemRepresentation), nullptr};
+	// shortcut: QFieldEmbedded hands QgsApplication a reference to the stack-local argc of qfe::run, which
+	// Qt reads again on the first widget(). Running 256 KB deeper keeps that dead slot out of reach of later
+	// calls; remove once the framework keeps argc in static storage.
+	volatile char *stackPad = (volatile char *)alloca(256 * 1024);
+	stackPad[0] = 0;
+	return qfe::run(1, argv) == 0;
+}
+
+
+- (bool)isRunning {
+	return qfe::isRunning();
+}
+
+
+- (int)stop {
+	return qfe::stop();
+}
 
 
 - (bool)widget:(UIView *)view {
-    return qfe::widget(view) == 0;
+	return qfe::widget(view) == 0;
 }
 
+
+- (CANVAS_ID)getWidgetCanvasId:(UIView *)view {
+	return qfe::getWidgetCanvasId(view);
+}
+
+
+- (int)destroyWidget:(CANVAS_ID)canvasId {
+	return qfe::destroyWidget(canvasId);
+}
 
 
 - (CANVAS_ID)allCanvases {
 	return qfe::ALL_CANVASES;
+}
+
+
+// MARK: - ============ Project Loading ============
+
+- (bool)loadProject:(NSString *)path zoomToProject:(bool)zoom absolutePath:(bool)absolute {
+	return qfe::loadProject(path.UTF8String, zoom, absolute) == 0;
 }
 
 
@@ -55,23 +84,22 @@
 	return qfe::reloadAllLayers();
 }
 
-- (void)refreshCanvas:(CANVAS_ID)canvasId {
-	return qfe::refreshCanvas(canvasId);
+
+- (int)newProject {
+	return qfe::newProject();
 }
 
-- (void)refreshCanvasallLayers:(CANVAS_ID)canvasId {
-	return qfe::refreshCanvasAllLayers(canvasId);
+
+- (int)saveProjectAs:(NSString *)path absolutePath:(bool)absolute {
+	return qfe::saveProjectAs(path.UTF8String, absolute);
 }
 
 
 // MARK: - ============ Result Set API (Cursor Pattern) ============
 
 - (NSString *)getActiveResultSets {
-	const char *cString = qfe::getActiveResultSets();
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+	return toNSString(qfe::getActiveResultSets());
 }
-
 
 
 - (void)closeResultSet:(RESULTSET_ID)resultSetId {
@@ -79,13 +107,9 @@
 }
 
 
-
 - (NSString *)getResultSetMetadata:(RESULTSET_ID)resultSetId {
-	const char *cString = qfe::getResultSetMetadata(resultSetId);
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+	return toNSString(qfe::getResultSetMetadata(resultSetId));
 }
-
 
 
 - (long)getResultSetCount:(RESULTSET_ID)resultSetId {
@@ -93,106 +117,99 @@
 }
 
 
-
 - (NSString *)fetchResultSetBatch:(RESULTSET_ID)resultSetId offset:(long)offset limit:(long)limit {
-	const char *cString =  qfe::fetchResultSetBatch(resultSetId, offset, limit);
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+	return toNSString(qfe::fetchResultSetBatch(resultSetId, offset, limit));
 }
-
 
 
 // MARK: - ============ Layer Management ============
 
-- (int)addLayerRoot:(nonnull NSString *)layerPath absolutePath:(bool)absolute {
-	const char *cPath = [layerPath fileSystemRepresentation];
-	qfe::addLayerRoot(cPath, absolute);
+- (int)addLayerRoot:(NSString *)layerPath absolutePath:(bool)absolute {
+	return qfe::addLayerRoot(layerPath.UTF8String, absolute);
 }
 
 
-- (int)addLayerGroup:(nonnull NSString *)layerPath expression:(nonnull NSString *)expression absolutePath:(bool)absolute {
-	const char *cpath = [layerPath fileSystemRepresentation];
-	const char *expressionString = strdup([expression UTF8String]);
-	qfe::addLayerGroup(cpath, expressionString, absolute);
+- (int)addLayerGroup:(NSString *)layerPath expression:(NSString *)expression absolutePath:(bool)absolute {
+	return qfe::addLayerGroup(layerPath.UTF8String, expression.UTF8String, absolute);
+}
+
+
+- (int)addLayerRootFromXml:(NSString *)qlrXml basePath:(nullable NSString *)basePath {
+	return qfe::addLayerRootFromXml(qlrXml.UTF8String, basePath.UTF8String);
+}
+
+
+- (int)addLayerGroupFromXml:(NSString *)qlrXml expression:(NSString *)expression basePath:(nullable NSString *)basePath {
+	return qfe::addLayerGroupFromXml(qlrXml.UTF8String, expression.UTF8String, basePath.UTF8String);
 }
 
 
 - (NSString *)getLayerId:(NSString *)expression {
-	const char *expressionChars = strdup([expression UTF8String]);
-	const char *cString = qfe::getLayerId(expressionChars);
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+	return toNSString(qfe::getLayerId(expression.UTF8String));
 }
 
 
 - (NSString *)getLayerTree {
-	const char *cString = qfe::getLayerTree();
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+	return toNSString(qfe::getLayerTree());
 }
-
 
 
 - (bool)getLayerVisibility:(NSString *)layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	return qfe::getLayerVisibility(layerIdChars);
+	return qfe::getLayerVisibility(layerId.UTF8String);
 }
-
 
 
 - (void)setLayerVisibility:(NSString *)layerId visible:(bool)visible {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	qfe::setLayerVisibility(layerIdChars, visible);
+	qfe::setLayerVisibility(layerId.UTF8String, visible);
 }
 
 
-
-- (bool)toggleLayerVisibility:(nonnull NSString *)layerId {
-	const char *chars = strdup([layerId UTF8String]);
-	return qfe::toggleLayerVisibility(chars);
+- (bool)toggleLayerVisibility:(NSString *)layerId {
+	return qfe::toggleLayerVisibility(layerId.UTF8String);
 }
 
 
-
-- (bool)getGroupVisibility:(nonnull NSString *)expression {
-	const char *expressionChars = strdup([expression UTF8String]);
-	return qfe::getGroupVisibility(expressionChars);
+- (bool)getGroupVisibility:(NSString *)expression {
+	return qfe::getGroupVisibility(expression.UTF8String);
 }
 
 
-
-- (void)setGroupVisibility:(nonnull NSString *)expression visible:(bool)visible {
-	const char *chars = strdup([expression UTF8String]);
-	qfe::setGroupVisibility(chars, visible);
+- (void)setGroupVisibility:(NSString *)expression visible:(bool)visible {
+	qfe::setGroupVisibility(expression.UTF8String, visible);
 }
 
 
-
-- (bool)toggleGroupVisibility:(nonnull NSString *)expression {
-	const char *chars = strdup([expression UTF8String]);
-	return qfe::toggleGroupVisibility(chars);
+- (bool)toggleGroupVisibility:(NSString *)expression {
+	return qfe::toggleGroupVisibility(expression.UTF8String);
 }
 
 
+// MARK: - ============ Canvas State ============
 
 - (double)getCanvasScale:(int)canvasId {
 	return qfe::getCanvasScale(canvasId);
 }
 
 
-
-- (nonnull NSString *)getCanvasCenter:(int)canvasId {
-	const char *cString = qfe::getCanvasCenter(canvasId);
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+- (NSString *)getCanvasCenter:(int)canvasId {
+	return toNSString(qfe::getCanvasCenter(canvasId));
 }
 
 
+- (NSString *)getCanvasExtent:(int)canvasId {
+	return toNSString(qfe::getCanvasExtent(canvasId));
+}
 
-- (nonnull NSString *)getCanvasExtent:(int)canvasId {
-	const char *cString = qfe::getCanvasExtent(canvasId);
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+
+// MARK: - ============ Canvas Refresh ============
+
+- (void)refreshCanvas:(CANVAS_ID)canvasId {
+	qfe::refreshCanvas(canvasId);
+}
+
+
+- (void)refreshCanvasAllLayers:(CANVAS_ID)canvasId {
+	qfe::refreshCanvasAllLayers(canvasId);
 }
 
 
@@ -203,18 +220,14 @@
 }
 
 
-
 - (void)zoomOut:(int)canvasId {
 	qfe::zoomCanvasOut(canvasId);
 }
 
 
-
-- (void)zoomCanvasToBookmark:(int)canvasId bookmarkName:(nonnull NSString *)bookmarkName {
-	const char *chars = strdup([bookmarkName UTF8String]);
-	qfe::zoomCanvasToBookmark(canvasId, chars);
+- (void)zoomCanvasToBookmark:(int)canvasId bookmarkName:(NSString *)bookmarkName {
+	qfe::zoomCanvasToBookmark(canvasId, bookmarkName.UTF8String);
 }
-
 
 
 - (void)zoomCanvasToPoint:(int)canvasId x:(double)x y:(double)y scale:(double)scale {
@@ -222,11 +235,9 @@
 }
 
 
-
 - (void)zoomCanvasToVisibleExtent:(int)canvasId {
 	qfe::zoomCanvasToVisibleExtent(canvasId);
 }
-
 
 
 - (void)zoomCanvasToProjectExtent:(int)canvasId {
@@ -234,11 +245,9 @@
 }
 
 
-
-- (void *)zoomCanvasToRectangle:(int)canvasId xMin:(double)minX yMin:(double)minY xMax:(double)maxX yMax:(double)maxY {
+- (void)zoomCanvasToRectangle:(int)canvasId xMin:(double)minX yMin:(double)minY xMax:(double)maxX yMax:(double)maxY {
 	qfe::zoomCanvasToRectangle(canvasId, minX, minY, maxX, maxY);
 }
-
 
 
 - (void)moveUp:(int)canvasId {
@@ -246,11 +255,9 @@
 }
 
 
-
 - (void)moveDown:(int)canvasId {
 	qfe::moveCanvasDown(canvasId);
 }
-
 
 
 - (void)moveLeft:(int)canvasId {
@@ -258,30 +265,21 @@
 }
 
 
-
 - (void)moveRight:(int)canvasId {
 	qfe::moveCanvasRight(canvasId);
 }
 
 
-
 // MARK: -============ Feature Queries ============
 
-- (nonnull NSString *)queryFeaturesJSON:(nonnull NSString *)query {
-	const char *queryChars = strdup([query UTF8String]);
-	const char *cString = qfe::queryFeaturesJson(queryChars);
-	NSString *string = [NSString stringWithUTF8String:cString];
-	return string;
+- (NSString *)queryFeaturesJSON:(NSString *)query {
+	return toNSString(qfe::queryFeaturesJson(query.UTF8String));
 }
 
 
-
-- (RESULTSET_ID)queryFeaturesResultSet:(nonnull NSString *)query {
-	const char *queryChars = strdup([query UTF8String]);
-	const RESULTSET_ID resultSetId = qfe::queryFeaturesResultSet(queryChars);
-	return resultSetId;
+- (RESULTSET_ID)queryFeaturesResultSet:(NSString *)query {
+	return qfe::queryFeaturesResultSet(query.UTF8String);
 }
-
 
 
 // MARK: - ============ Feature Identification ============
@@ -295,11 +293,9 @@ static void (^_jsonCompletion)(NSString *);
 
 static void jsonCallback(const char *json) {
 	if (_jsonCompletion) {
-		NSString *result = json ? [NSString stringWithUTF8String:json] : nil;
-		_jsonCompletion(result);
+		_jsonCompletion(toNSString(json));
 	}
 }
-
 
 
 - (void)registerCanvasIdentificationCallbackResultSet:(int)canvasId completion:(void (^)(RESULTSET_ID resultSetId))completion {
@@ -316,6 +312,7 @@ static void resultSetCallback(RESULTSET_ID resultSetId) {
 }
 
 
+// MARK: - ============ Canvas Listeners ============
 
 - (void)registerCanvasExtentChangedCallback:(int)canvasId completion:(void (^)(int canvasId, NSString *stateJson))completion {
 	_canvasExtentChangedCompletion = [completion copy];
@@ -328,11 +325,9 @@ static void resultSetCallback(RESULTSET_ID resultSetId) {
 static void (^_canvasExtentChangedCompletion)(int canvasId, NSString *stateJson);
 static void canvasExtentChangedCallback(int canvasId, const char* stateJson) {
 	if (_canvasExtentChangedCompletion) {
-		NSString *state = stateJson ? [NSString stringWithUTF8String:stateJson] : nil;
-		_canvasExtentChangedCompletion(canvasId, state);
+		_canvasExtentChangedCompletion(canvasId, toNSString(stateJson));
 	}
 }
-
 
 
 - (void)registerCanvasRenderingChangedCallback:(int)canvasId completion:(void (^)(int canvasId, bool isRendering))completion {
@@ -349,7 +344,6 @@ static void canvasRenderingChangedCallback(int canvasId, bool isRendering) {
 		_canvasRenderingChangedCompletion(canvasId, isRendering);
 	}
 }
-
 
 
 - (void)registerRuntimeBusyChangedCallback:(void (^)(bool busy))completion {
@@ -370,135 +364,96 @@ static void runtimeBusyChangedCallback(bool busy) {
 
 // MARK: - ============ Virtual Layer ============
 
-- (nonnull NSString *)addVirtualLayer:(nonnull NSString *)query name:(nonnull NSString *)name stylePath:(nonnull NSString *)stylePath absolute:(bool)absolute {
-	const char *queryChars = strdup([query UTF8String]);
-	const char *nameChars = strdup([name UTF8String]);
-	const char *stylePathChars = strdup([stylePath UTF8String]);
-	qfe::addVirtualLayer(queryChars, nameChars, stylePathChars, absolute);
-}
-
-- (int)removeVirtualLayer:(nonnull NSString *)layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	qfe::removeVirtualLayer(layerIdChars);
-}
-
-- (int)setVirtualLayerSql:(nonnull NSString *)layerId query:(nonnull NSString *)query {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	const char *queryChars = strdup([query UTF8String]);
-	qfe::setVirtualLayerSql(layerIdChars, queryChars);
-}
-
-- (int)setVirtualLayerStyle:(nonnull NSString *)layerId stylePath:(nonnull NSString *)stylePath absolute:(bool)absolute {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	const char *stylePathChars = strdup([stylePath UTF8String]);
-	qfe::setVirtualLayerStyle(layerIdChars, stylePathChars, absolute);
+- (NSString *)addVirtualLayer:(NSString *)query name:(NSString *)name stylePath:(NSString *)stylePath absolute:(bool)absolute {
+	return toNSString(qfe::addVirtualLayer(query.UTF8String, name.UTF8String, stylePath.UTF8String, absolute));
 }
 
 
+- (int)removeVirtualLayer:(NSString *)layerId {
+	return qfe::removeVirtualLayer(layerId.UTF8String);
+}
+
+
+- (int)setVirtualLayerSql:(NSString *)layerId query:(NSString *)query {
+	return qfe::setVirtualLayerSql(layerId.UTF8String, query.UTF8String);
+}
+
+
+- (int)setVirtualLayerStyle:(NSString *)layerId stylePath:(NSString *)stylePath absolute:(bool)absolute {
+	return qfe::setVirtualLayerStyle(layerId.UTF8String, stylePath.UTF8String, absolute);
+}
+
+
+// MARK: - ============ Layer Styling ============
+
+- (int)setLayerStyle:(NSString *)layerId qmlXml:(NSString *)qmlXml {
+	return qfe::setLayerStyle(layerId.UTF8String, qmlXml.UTF8String);
+}
+
+
+- (int)setLayerStyleFile:(NSString *)layerId stylePath:(NSString *)stylePath absolutePath:(bool)absolute {
+	return qfe::setLayerStyleFile(layerId.UTF8String, stylePath.UTF8String, absolute);
+}
 
 
 // MARK: - ============ Feature Selection ============
 
-/**
- * @brief Selects features in a vector layer by their feature IDs.
- *
- * Selected features are highlighted in the layer's selection color on every
- * canvas displaying the layer.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @param fidsJson JSON array of feature IDs, e.g. "[1,2,3]"
- * @param behavior Selection behavior: 0=Set, 1=Add, 2=Intersect, 3=Remove
- * @return 0 on success, non-zero error code on failure
- */
-- (int) selectFeatures:(nonnull NSString *) layerId fidsJson:(NSString *) fidsJson behavior:(int) behavior {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	const char *fidsJsonChars = strdup([fidsJson UTF8String]);
-	return qfe::selectFeatures(layerIdChars, fidsJsonChars, behavior);
+- (int)selectFeatures:(NSString *)layerId fidsJson:(NSString *)fidsJson behavior:(int)behavior {
+	return qfe::selectFeatures(layerId.UTF8String, fidsJson.UTF8String, behavior);
 }
 
-/**
- * @brief Selects features in a vector layer matching a QGIS expression.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @param expression QGIS expression (e.g. "status = 'open'")
- * @param behavior Selection behavior: 0=Set, 1=Add, 2=Intersect, 3=Remove
- * @return 0 on success, non-zero error code on failure
- */
-- (int) selectFeaturesByExpression:(nonnull NSString *) layerId fidsJson:(nonnull NSString *) fidsJson behavior:(int) behavior {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	const char *fidsJsonChars = strdup([fidsJson UTF8String]);
-	return qfe::selectFeaturesByExpression(layerIdChars, fidsJsonChars, behavior);
+
+- (int)selectFeaturesByExpression:(NSString *)layerId expression:(NSString *)expression behavior:(int)behavior {
+	return qfe::selectFeaturesByExpression(layerId.UTF8String, expression.UTF8String, behavior);
 }
 
-/**
- * @brief Selects all features in a vector layer.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @return 0 on success, non-zero error code on failure
- */
-- (int) selectAllFeatures:(nonnull NSString*) layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	return qfe::selectAllFeatures(layerIdChars);
+
+- (int)selectAllFeatures:(NSString *)layerId {
+	return qfe::selectAllFeatures(layerId.UTF8String);
 }
 
-/**
- * @brief Inverts the selection of a vector layer.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @return 0 on success, non-zero error code on failure
- */
-- (int) invertSelection:(nonnull NSString*) layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	return qfe::invertSelection(layerIdChars);
+
+- (int)invertSelection:(NSString *)layerId {
+	return qfe::invertSelection(layerId.UTF8String);
 }
 
-/**
- * @brief Clears the selection of a vector layer.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @return 0 on success, non-zero error code on failure
- */
-- (int) clearSelection:(nonnull NSString*) layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	return qfe::clearSelection(layerIdChars);
+
+- (int)clearSelection:(NSString *)layerId {
+	return qfe::clearSelection(layerId.UTF8String);
 }
 
-/**
- * @brief Gets the IDs of the selected features in a vector layer as JSON.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @return JSON object {"type":"SelectedFeatures","layerId":...,"count":N,"fids":[...]}, or empty string on error
- */
-- (nonnull NSString *) getSelectedFeatureIds:(NSString*) layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	const char *featureIds = qfe::getSelectedFeatureIds(layerIdChars);
-	NSString *string = [NSString stringWithUTF8String:featureIds];
-	return string;
 
+- (NSString *)getSelectedFeatureIds:(NSString *)layerId {
+	return toNSString(qfe::getSelectedFeatureIds(layerId.UTF8String));
 }
 
-/**
- * @brief Gets the number of selected features in a vector layer.
- *
- * @param layerId The QGIS layer ID of the target vector layer
- * @return Selected feature count, or -1 on error
- */
-- (int) getSelectedFeatureCount:(nonnull NSString*) layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	return qfe::getSelectedFeatureCount(layerIdChars);
+
+- (int)getSelectedFeatureCount:(NSString *)layerId {
+	return qfe::getSelectedFeatureCount(layerId.UTF8String);
 }
 
-/**
- * @brief Zooms a canvas to the bounding box of the selected features of a layer.
- *
- * @param canvasId The ID of the canvas to zoom, or ALL_CANVASES
- * @param layerId The QGIS layer ID of the target vector layer
- */
-- (void) zoomCanvasToSelection:(int) canvasId layerId:(nonnull NSString*)layerId {
-	const char *layerIdChars = strdup([layerId UTF8String]);
-	qfe::zoomCanvasToSelection(canvasId, layerIdChars);
+
+- (void)zoomCanvasToSelection:(int)canvasId layerId:(NSString *)layerId {
+	qfe::zoomCanvasToSelection(canvasId, layerId.UTF8String);
 }
 
+
+// MARK: - ============ Scripting ============
+
+// The returned buffer is only valid until the next script call, toNSString copies it.
+- (NSString *)runScript:(NSString *)source argsJson:(nullable NSString *)argsJson {
+	return toNSString(qfe::runScript(source.UTF8String, argsJson.UTF8String));
+}
+
+
+- (NSString *)runScriptFile:(NSString *)path absolutePath:(bool)absolute argsJson:(nullable NSString *)argsJson {
+	return toNSString(qfe::runScriptFile(path.UTF8String, absolute, argsJson.UTF8String));
+}
+
+
+- (void)resetScriptEngine {
+	qfe::resetScriptEngine();
+}
 
 
 @end
