@@ -4,13 +4,13 @@
 import PackageDescription
 
 // Set by scripts/qfield.sh: "local" uses the gitignored Framework/, "upload" switches to the published release.
-let useLocalFramework = true
+let useLocalFramework = false
 let qfieldEmbedded: Target = useLocalFramework
     ? .binaryTarget(name: "QFieldEmbedded", path: "Framework/QFieldEmbedded.xcframework")
     : .binaryTarget(
         name: "QFieldEmbedded",
         url: "https://github.com/K3V-Solutions/QField-Swift-Package/releases/download/0.0.9/QFieldEmbedded.xcframework.zip",
-        checksum: "d24eb5a38b61269b70064ccb1f596970b101d5a90db48b9ec01cea42f83540af"
+        checksum: "c21c80b6efa68afe91cf4ea4654ee663fa590fb32ab46ce379734e25bb0e58cf"
     )
 
 let package = Package(
